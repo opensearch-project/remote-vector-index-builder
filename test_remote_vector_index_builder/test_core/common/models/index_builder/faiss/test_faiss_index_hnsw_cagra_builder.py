@@ -431,3 +431,47 @@ class TestFaissIndexHNSWCagraBuilder:
         assert calls == [(result.cpu_index, False)]
         assert isinstance(result.cpu_index, faiss.IndexBinaryHNSWCagra)
         assert result.cpu_index.base_level_only is base_level_only
+
+    @pytest.mark.parametrize(
+        "base_level_only,expected_skip_storage", [(True, True), (False, False)]
+    )
+    def test_skip_stored_vectors_copies_vectors_to_build_upper_levels(
+        self, mock_gpu_index, mock_index_id_map, base_level_only, expected_skip_storage
+    ):
+        """
+        Float vectors with skip_stored_vectors: with base-level-only=True, leaves the vectors out
+        of the CPU index; with base-level-only=False, stores them in copyTo for faiss to build
+        the upper levels (they are left out when the index is written)
+        """
+        builder = FaissIndexHNSWCagraBuilder(
+            skip_stored_vectors=True, base_level_only=base_level_only
+        )
+        calls = self._track_copyTo(mock_gpu_index)
+
+        result = self._convert(builder, mock_gpu_index, mock_index_id_map)
+
+        assert calls == [(result.cpu_index, expected_skip_storage)]
+        assert result.cpu_index.base_level_only is base_level_only
+
+    @pytest.mark.parametrize(
+        "base_level_only,expected_skip_storage", [(True, True), (False, False)]
+    )
+    def test_binary_skip_stored_vectors_copies_vectors_to_build_upper_levels(
+        self, base_level_only, expected_skip_storage
+    ):
+        """Same for binary vectors"""
+        from core.common.models.index_build_parameters import DataType
+
+        builder = FaissIndexHNSWCagraBuilder(
+            skip_stored_vectors=True,
+            base_level_only=base_level_only,
+            vector_dtype=DataType.BINARY,
+        )
+        mock_gpu_binary_index = faiss.GpuIndexBinaryCagra()
+        mock_binary_index_id_map = faiss.IndexBinaryIDMap()
+        calls = self._track_copyTo(mock_gpu_binary_index)
+
+        result = self._convert(builder, mock_gpu_binary_index, mock_binary_index_id_map)
+
+        assert calls == [(result.cpu_index, expected_skip_storage)]
+        assert result.cpu_index.base_level_only is base_level_only

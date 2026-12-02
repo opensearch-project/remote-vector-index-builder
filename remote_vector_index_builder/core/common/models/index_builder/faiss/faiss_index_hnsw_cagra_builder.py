@@ -41,11 +41,12 @@ class FaissIndexHNSWCagraBuilder(FaissCPUIndexBuilder):
     # to the base level of IndexHNSWCagra without adding upper levels.
     # Doing so enables to search the HNSW index, but removes the
     # ability to add vectors.
-    # When set to false, copyTo also builds HNSW upper levels on CPU above the
-    # copied graph, which gives the index an stored entry point. Faiss supports
-    # this only for float and binary vectors, and only when the vectors are
-    # copied as well (skip_stored_vectors false); FaissIndexBuildService sets
-    # it to true for every other request configuration.
+    # When set to false, Faiss builds a mutable HNSW with upper levels, which
+    # gives the index a stored entry point.
+    # Faiss supports this only for float and binary vectors; FaissIndexBuildService
+    # sets it to true for every other data type. Faiss builds the upper levels from
+    # the vectors stored in the CPU index, so it copies the vectors during
+    # conversion even when skip_stored_vectors is true (see _skip_storage_in_copy).
     base_level_only: bool = True
 
     vector_dtype: DataType = DataType.FLOAT
@@ -113,6 +114,22 @@ class FaissIndexHNSWCagraBuilder(FaissCPUIndexBuilder):
             skip_if_reachable=self.upper_level_skip_if_reachable,
         )
 
+    def _skip_storage_in_copy(self) -> bool:
+        """Whether to skip storing the vectors in CPU index in copyTo.
+        """
+        if not self.skip_stored_vectors:
+            return False
+        if self.base_level_only:
+            logger.debug(
+                "skip_stored_vectors=True with base_level_only=True: skipping vector storage during copyTo"
+            )
+            return True
+        logger.debug(
+            "skip_stored_vectors=True with base_level_only=False: storing vectors during copyTo "
+            "to build HNSW upper levels; FaissIndexBuildService does not write them to the output index"
+        )
+        return False
+
     def _do_convert_gpu_to_cpu_index(
         self,
         faiss_gpu_build_index_output: FaissGpuBuildIndexOutput,
@@ -133,10 +150,7 @@ class FaissIndexHNSWCagraBuilder(FaissCPUIndexBuilder):
                     "project_link_to_base_layer is only supported with base_level_only=True; "
                     "copying without projection"
                 )
-            if self.skip_stored_vectors:
-                logger.debug(
-                    "skip_stored_vectors=True: skipping vector storage during copyTo"
-                )
+            if self._skip_storage_in_copy():
                 faiss_gpu_build_index_output.gpu_index.copyTo(cpu_index, True)
             else:
                 faiss_gpu_build_index_output.gpu_index.copyTo(cpu_index)
@@ -182,10 +196,7 @@ class FaissIndexHNSWCagraBuilder(FaissCPUIndexBuilder):
             cpu_index.base_level_only = self.base_level_only
 
             # Convert GPU binary index to CPU binary index
-            if self.skip_stored_vectors:
-                logger.debug(
-                    "skip_stored_vectors=True: skipping vector storage during copyTo"
-                )
+            if self._skip_storage_in_copy():
                 faiss_gpu_build_index_output.gpu_index.copyTo(cpu_index, True)
             else:
                 faiss_gpu_build_index_output.gpu_index.copyTo(cpu_index)

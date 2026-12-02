@@ -109,6 +109,24 @@ datasets:
     distribution:
       type: random_bits
 
+  # base_level_only: false with skip_stored_vectors on float vectors: the service copies the
+  # vectors to build the upper levels, but the index it returns must still have no vectors
+  test-dataset-multi-layer-float-skip-stored:
+    group: multi_layer
+    dimension: 128
+    num_vectors: 100_000
+    num_queries: 1_000
+    data_type: float32
+    skip_stored_vectors: true
+    algorithm_parameters:
+      base_level_only: false
+    expect_base_level_only: false
+    distribution:
+      type: normal
+      mean: 0.0
+      std: 1.0
+      normalize: true
+
   # faiss cannot build upper levels for half_float: the request must still succeed, but as a
   # base-level-only build
   test-dataset-multi-layer-half-float-fallback:

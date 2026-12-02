@@ -25,14 +25,20 @@ from app.models.job import JobStatus
 
 
 def verify_built_index(
-    s3_client, bucket: str, index_key: str, binary: bool, expect_base_level_only: bool
+    s3_client,
+    bucket: str,
+    index_key: str,
+    binary: bool,
+    expect_base_level_only: bool,
+    expect_stored_vectors: bool = True,
 ) -> dict:
     """
     Downloads a built index and verifies what the service wrote.
 
-    It currently checks the graph levels: the base_level_only flag stored in the index
-    and, for an index with upper levels, the entry point and top level that faiss sets
-    while it builds them.
+    It checks the graph levels: the base_level_only flag stored in the index and, for
+    an index with upper levels, the entry point and top level that faiss sets while
+    it builds them. It also checks whether the index holds the vectors, which a
+    skip_stored_vectors request must leave out.
 
     Args:
         s3_client: boto3 S3 client
@@ -40,9 +46,11 @@ def verify_built_index(
         index_key: Key of the index blob
         binary: True for an index of binary vectors
         expect_base_level_only: The value of base_level_only the index must have
+        expect_stored_vectors: Whether the index must hold the vectors
 
     Returns:
-        dict: the properties read from the index (base_level_only, entry_point, max_level)
+        dict: the properties read from the index (base_level_only, entry_point, max_level,
+        stored_vectors)
 
     Raises:
         RuntimeError: If the index does not match what is expected
@@ -62,6 +70,8 @@ def verify_built_index(
         "base_level_only": bool(cpu_index.base_level_only),
         "entry_point": int(cpu_index.hnsw.entry_point),
         "max_level": int(cpu_index.hnsw.max_level),
+        # faiss reads an index written without its vectors with no storage attached
+        "stored_vectors": cpu_index.storage is not None,
     }
     del cpu_index, index_id_map
     if index_properties["base_level_only"] != expect_base_level_only:
@@ -73,6 +83,10 @@ def verify_built_index(
     ):
         raise RuntimeError(
             f"Expected an entry point and upper levels in {index_key}, got {index_properties}"
+        )
+    if index_properties["stored_vectors"] != expect_stored_vectors:
+        raise RuntimeError(
+            f"Expected stored_vectors={expect_stored_vectors} in {index_key}, got {index_properties}"
         )
     return index_properties
 
@@ -117,6 +131,10 @@ def run_e2e_index_builder(config_path: str = "e2e/api/test-datasets.yml"):
                 index_build_params["index_parameters"] = {
                     "algorithm_parameters": algorithm_parameters
                 }
+            # Pass the dataset's optional skip_stored_vectors to the request
+            skip_stored_vectors = dataset_config.get("skip_stored_vectors", False)
+            if skip_stored_vectors:
+                index_build_params["skip_stored_vectors"] = True
 
             logger.info(f"Running vector index builder workflow for {dataset_name}...")
 
@@ -181,6 +199,7 @@ def run_e2e_index_builder(config_path: str = "e2e/api/test-datasets.yml"):
                     index_key,
                     index_build_params["data_type"] == DataType.BINARY,
                     expect_base_level_only,
+                    expect_stored_vectors=not skip_stored_vectors,
                 )
 
             logger.info(f"Successfully processed dataset: {dataset_name}")

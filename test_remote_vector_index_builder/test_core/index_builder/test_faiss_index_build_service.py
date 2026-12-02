@@ -524,12 +524,22 @@ class TestFaissIndexBuildService:
         [
             ("vectors_dataset", "index_build_parameters"),
             ("binary_vectors_dataset", "binary_index_build_parameters"),
+            ("vectors_dataset", "skip_stored_vectors_index_build_parameters"),
+            (
+                "binary_vectors_dataset",
+                "skip_stored_vectors_binary_index_build_parameters",
+            ),
         ],
+        ids=["float", "binary", "float_skip_stored", "binary_skip_stored"],
     )
     def test_build_index_honors_base_level_only_false(
         self, service, request, caplog, dataset_fixture, params_fixture
     ):
-        """float and binary vectors with stored vectors: the CPU index is built with upper levels"""
+        """
+        base_level_only=False is honored for float and binary vectors, whether or not the
+        request skips the stored vectors: the service asks the CPU builder for upper levels
+        and passes skip_stored_vectors through unchanged
+        """
         index_build_parameters = self._with_base_level_only(
             request.getfixturevalue(params_fixture)
         )
@@ -542,6 +552,10 @@ class TestFaissIndexBuildService:
         )
 
         assert cpu_call_args["base_level_only"] is False
+        assert (
+            cpu_call_args["skip_stored_vectors"]
+            is index_build_parameters.skip_stored_vectors
+        )
         assert output.cpu_index.base_level_only is False
         # Honored request logs are visible only at DEBUG
         assert [record.levelno for record in records] == [logging.DEBUG]
@@ -578,21 +592,15 @@ class TestFaissIndexBuildService:
                 "index_build_parameters",
                 {"data_type": DataType.FLOAT16},
             ),
-            ("vectors_dataset", "skip_stored_vectors_index_build_parameters", {}),
-            (
-                "binary_vectors_dataset",
-                "skip_stored_vectors_binary_index_build_parameters",
-                {},
-            ),
         ],
-        ids=["byte", "half_float", "float_skip_stored", "binary_skip_stored"],
+        ids=["byte", "half_float"],
     )
     def test_build_index_falls_back_to_base_level_only(
         self, service, request, caplog, dataset_fixture, params_fixture, updates
     ):
         """
-        faiss cannot build upper levels for half_float or byte vectors, or without the stored
-        vectors: the request still succeeds but as a base-level-only build, and says so at INFO
+        faiss cannot build upper levels for half_float or byte vectors: the request still
+        succeeds but as a base-level-only build, and says so at INFO
         """
         index_build_parameters = self._with_base_level_only(
             request.getfixturevalue(params_fixture), **updates
@@ -611,10 +619,6 @@ class TestFaissIndexBuildService:
         message = records[0].getMessage()
         assert index_build_parameters.vector_path in message
         assert f"data_type={index_build_parameters.data_type.value}" in message
-        assert (
-            f"skip_stored_vectors={index_build_parameters.skip_stored_vectors}"
-            in message
-        )
 
     def test_build_index_with_upper_levels_does_not_project(
         self, service, vectors_dataset, index_build_parameters
@@ -647,17 +651,26 @@ class TestFaissIndexBuildService:
         mock_projection.assert_called_once()
         assert output.cpu_index.base_level_only is True
 
+    @pytest.mark.parametrize("base_level_only", [True, False])
     def test_write_cpu_index_skip_stored_vectors_passes_io_flag(
         self,
         service,
         vectors_dataset,
         skip_stored_vectors_index_build_parameters,
         tmp_path,
+        base_level_only,
     ):
-        """Test that write_cpu_index passes IO_FLAG_SKIP_STORAGE when skip_stored_vectors=True"""
+        """
+        Test that write_cpu_index passes IO_FLAG_SKIP_STORAGE when skip_stored_vectors=True
+        for both base_level_only=True and base_level_only=False
+        """
+        skip_stored_vectors_index_build_parameters = self._with_base_level_only(
+            skip_stored_vectors_index_build_parameters, base_level_only
+        )
         cpu_index_output = service.build_index(
             skip_stored_vectors_index_build_parameters, vectors_dataset
         )
+        assert cpu_index_output.cpu_index.base_level_only is base_level_only
 
         write_calls = []
         original_write = faiss.write_index
@@ -680,17 +693,26 @@ class TestFaissIndexBuildService:
         finally:
             faiss.write_index = original_write
 
+    @pytest.mark.parametrize("base_level_only", [True, False])
     def test_write_binary_cpu_index_skip_stored_vectors_passes_io_flag(
         self,
         service,
         binary_vectors_dataset,
         skip_stored_vectors_binary_index_build_parameters,
         tmp_path,
+        base_level_only,
     ):
-        """Test that write_cpu_index passes IO_FLAG_SKIP_STORAGE for binary when skip_stored_vectors=True"""
+        """
+        Test that write_cpu_index passes IO_FLAG_SKIP_STORAGE for binary when
+        skip_stored_vectors=True for both base_level_only=True and base_level_only=False
+        """
+        skip_stored_vectors_binary_index_build_parameters = self._with_base_level_only(
+            skip_stored_vectors_binary_index_build_parameters, base_level_only
+        )
         cpu_index_output = service.build_index(
             skip_stored_vectors_binary_index_build_parameters, binary_vectors_dataset
         )
+        assert cpu_index_output.cpu_index.base_level_only is base_level_only
 
         write_calls = []
         original_write = faiss.write_index_binary

@@ -79,9 +79,7 @@ class FaissIndexBuildService(IndexBuildService):
         cannot build the HNSW upper levels for this request; otherwise returns requested value.
 
         GpuIndexCagra.copyTo builds upper levels above the CAGRA graph only for float and binary
-        vectors, and only when it also copies the vectors. It throws for half_float and byte, and
-        with skip_stored_vectors it builds no upper levels but would still write
-        base_level_only = false into the index file.
+        vectors; it throws for half_float and byte.
         """
         algorithm_parameters = (
             index_build_parameters.index_parameters.algorithm_parameters
@@ -89,10 +87,7 @@ class FaissIndexBuildService(IndexBuildService):
         if algorithm_parameters.base_level_only:
             return True
 
-        if (
-            index_build_parameters.data_type in (DataType.FLOAT, DataType.BINARY)
-            and not index_build_parameters.skip_stored_vectors
-        ):
+        if index_build_parameters.data_type in (DataType.FLOAT, DataType.BINARY):
             logger.debug(
                 f"base_level_only=False: building HNSW upper levels for vector path "
                 f"{index_build_parameters.vector_path}"
@@ -102,9 +97,7 @@ class FaissIndexBuildService(IndexBuildService):
         logger.info(
             f"Using base_level_only=True instead of base_level_only=False for vector path "
             f"{index_build_parameters.vector_path}: HNSW upper levels need float or binary "
-            f"vectors with stored vectors, got data_type="
-            f"{index_build_parameters.data_type.value}, skip_stored_vectors="
-            f"{index_build_parameters.skip_stored_vectors}"
+            f"vectors, got data_type={index_build_parameters.data_type.value}"
         )
         return True
 

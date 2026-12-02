@@ -103,10 +103,9 @@ class AlgorithmParameters(BaseModel):
             graph to the CPU HNSW index also builds HNSW upper levels above the
             CAGRA base layer, so the index has a stored entry point and is
             searched like a regular HNSW instead of from random entry points.
-            Honored only for float and binary vectors with skip_stored_vectors
-            false; any other request receives a base-level-only index. When it is
-            honored, project_link_to_base_layer is not applied.
-            Defaults to True.
+            Honored only for float and binary vectors; any other request receives
+            a base-level-only index. When it is honored, project_link_to_base_layer
+            is not applied. Defaults to True.
     Note:
         The class is configured to allow extra attributes using the ConfigDict class.
     """
