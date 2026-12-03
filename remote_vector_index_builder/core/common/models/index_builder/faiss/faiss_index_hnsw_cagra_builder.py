@@ -115,8 +115,7 @@ class FaissIndexHNSWCagraBuilder(FaissCPUIndexBuilder):
         )
 
     def _skip_storage_in_copy(self) -> bool:
-        """Whether to skip storing the vectors in CPU index in copyTo.
-        """
+        """Whether to skip storing the vectors in CPU index in copyTo."""
         if not self.skip_stored_vectors:
             return False
         if self.base_level_only:
