@@ -33,6 +33,31 @@ jobs:
     timeout-minutes: 60  # Job level timeout
 
     steps:
+      # Report runner's disk usage first to enable tracing "no space left on device" failures.
+      - name: Report disk usage (job start)
+        run: |
+          df -h || true
+          docker system df || true
+          docker image list || true
+          docker ps -a --size || true
+          du -sh "$HOME/actions-runner/_work" "$HOME/actions-runner/_diag" "$HOME/.gradle" /tmp 2>/dev/null || true
+
+      # Runs before the tests — cleanup steps at the end of the job do not run when the runner fails on a full disk.
+      - name: Initial cleanup
+        run: |
+          # Containers left by a run whose cleanup steps did not run
+          docker ps -aq | xargs -r docker rm -f
+          docker volume prune -af
+          docker network prune -f
+          # Every image that no container uses (tagged or not), and the build cache
+          docker image prune -af
+          docker builder prune -af
+
+      - name: Report disk usage (after initial cleanup)
+        run: |
+          df -h || true
+          docker system df || true
+
       - name: Checkout code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
@@ -54,6 +79,15 @@ jobs:
             fi
             echo "exit_code=$exit_code" >> $GITHUB_OUTPUT
             exit $exit_code
+
+      # Reports how much disk the tests use
+      - name: Report disk usage (after tests)
+        if: always()
+        run: |
+          df -h || true
+          docker system df || true
+          docker ps -a --size || true
+
       - name: Docker-Compose cleanup
         if: always()
         run : |
