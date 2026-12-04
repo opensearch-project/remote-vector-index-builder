@@ -123,7 +123,7 @@ class FaissIndexHNSWCagraBuilder(FaissCPUIndexBuilder):
                 "skip_stored_vectors=True with base_level_only=True: skipping vector storage during copyTo"
             )
             return True
-        logger.debug(
+        logger.warn(
             "skip_stored_vectors=True with base_level_only=False: storing vectors during copyTo "
             "to build HNSW upper levels; FaissIndexBuildService does not write them to the output index"
         )
