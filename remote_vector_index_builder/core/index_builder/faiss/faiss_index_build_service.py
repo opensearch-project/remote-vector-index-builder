@@ -20,6 +20,7 @@ from core.index_builder.index_builder_utils import (
     GRAPH_DEGREE_PER_M,
     calculate_effective_m,
     calculate_ivf_pq_n_lists,
+    calculate_ivf_pq_n_probes,
     get_omp_num_threads,
 )
 from core.common.models.index_builder.faiss.ivf_pq_search_cagra_config import (
@@ -50,7 +51,7 @@ class FaissIndexBuildService(IndexBuildService):
         self.PQ_DIM_COMPRESSION_FACTOR = 4
 
     def _effective_m(
-        self, index_build_parameters: IndexBuildParameters, n_lists: int
+        self, index_build_parameters: IndexBuildParameters, n_lists: int, n_probes: int
     ) -> int:
         """
         The m to build the CAGRA graph with: the requested m, lowered when the dataset cannot
@@ -61,7 +62,7 @@ class FaissIndexBuildService(IndexBuildService):
             requested_m,
             index_build_parameters.doc_count,
             n_lists,
-            IVFPQSearchCagraConfig.n_probes,
+            n_probes,
         )
         if effective_m != requested_m:
             logger.info(
@@ -102,7 +103,12 @@ class FaissIndexBuildService(IndexBuildService):
             # from a partial dictionary set from index build params
             if index_build_parameters.data_type != DataType.BINARY:
                 n_lists = calculate_ivf_pq_n_lists(index_build_parameters.doc_count)
-                m = self._effective_m(index_build_parameters, n_lists)
+                n_probes = calculate_ivf_pq_n_probes(
+                    index_build_parameters.doc_count,
+                    n_lists,
+                    IVFPQSearchCagraConfig.n_probes,
+                )
+                m = self._effective_m(index_build_parameters, n_lists, n_probes)
                 gpu_index_config_params = {
                     "ivf_pq_params": {
                         "n_lists": n_lists,
@@ -111,6 +117,7 @@ class FaissIndexBuildService(IndexBuildService):
                             / self.PQ_DIM_COMPRESSION_FACTOR
                         ),
                     },
+                    "ivf_pq_search_params": {"n_probes": n_probes},
                     "graph_degree": m * GRAPH_DEGREE_PER_M,
                     "intermediate_graph_degree": m * GRAPH_DEGREE_PER_M,
                 }
