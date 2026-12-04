@@ -22,6 +22,7 @@ from core.index_builder.index_builder_utils import (
     GRAPH_DEGREE_PER_M,
     calculate_effective_m,
     calculate_ivf_pq_n_lists,
+    calculate_ivf_pq_n_probes,
 )
 from core.common.models.index_builder.faiss import FaissIndexHNSWCagraBuilder
 
@@ -136,11 +137,16 @@ class TestFaissIndexBuildService:
     def _get_expected_gpu_params(self, service, index_build_parameters):
         if index_build_parameters.data_type != DataType.BINARY:
             n_lists = calculate_ivf_pq_n_lists(index_build_parameters.doc_count)
+            n_probes = calculate_ivf_pq_n_probes(
+                index_build_parameters.doc_count,
+                n_lists,
+                IVFPQSearchCagraConfig.n_probes,
+            )
             effective_m = calculate_effective_m(
                 index_build_parameters.index_parameters.algorithm_parameters.m,
                 index_build_parameters.doc_count,
                 n_lists,
-                IVFPQSearchCagraConfig.n_probes,
+                n_probes,
             )
             return {
                 "ivf_pq_params": {
@@ -150,6 +156,7 @@ class TestFaissIndexBuildService:
                         / service.PQ_DIM_COMPRESSION_FACTOR
                     ),
                 },
+                "ivf_pq_search_params": {"n_probes": n_probes},
                 "graph_degree": effective_m * GRAPH_DEGREE_PER_M,
                 "intermediate_graph_degree": effective_m * GRAPH_DEGREE_PER_M,
             }
