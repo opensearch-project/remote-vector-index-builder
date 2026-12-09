@@ -52,10 +52,14 @@ Request Response:
 * `project_link_to_base_layer` (in `algorithm_parameters`, default `false`) connects graphs of well-separated clusters. During the GPU to CPU conversion it builds an HNSW layer 1 over a promoted subset of the vectors (built like level 1 of a faiss HNSW with `M = m`: promotion probability `1 / m`, `m` links per node) and projects its links into the base layer, overwriting at most half of a row's lowest-ranked links and never a node's last in-edge. The index stays base-level only, so its format and search are unchanged. Graphs that are already well connected are left unchanged. Not supported for `binary` vectors yet (ignored).
 * `skip_stored_vectors` controls whether to send only the HNSW graph structure back, or the HNSW graph structure with flat vectors attached. It defaults to `false`. If `true`, the k-NN data node must handle stitching the graph back together with the flat vectors at indexing or search time. 
 
+#### Request Headers
+
+* `X-Client-Timeout-Ms` (optional): how long the client will wait for the build, as a positive whole number of milliseconds, counted from when it receives the response to this request. After that it stops polling and falls back to CPU build. A service can use it to refuse a build that can't finish in time, or to drop one the client has stopped waiting for. Services should treat an invalid value as if the header were missing. The default service ignores this header.
+
 #### Error codes
 
 - `500 Internal Server Error` if there’s an unexpected issue while processing the request. 
-- `507 Out of Memory Exception` if worker does not have memory to handle the request. 
+- `507 Out of Memory Exception` if worker does not have memory to handle the request. A service may also return it if the build can't finish within `X-Client-Timeout-Ms`.
 - `409 Request Conflict` if a conflicting request exists.
 
 ### Get Status
@@ -119,5 +123,6 @@ The following failure codes have been designated to signify that the build reque
 | 405 | Method Not Allowed | The HTTP method used is not supported. Retrying with the same method will not resolve the issue. |
 | 409 | Conflict | Indicates a conflict in the request such as unique constraints for referential integrity. Retrying without addressing the conflict will continue to fail. |
 | 422 | Unprocessable Entity | The server understands the request but cannot process it due to semantic errors. Fix the issue in the request before trying again. |
+| 507 | Insufficient Storage | The service can't take this build, for example because it needs too much memory or can't finish in time. |
 
 _Error code descriptions source: https://www.restapitutorial.com/advanced/responses/retries_
