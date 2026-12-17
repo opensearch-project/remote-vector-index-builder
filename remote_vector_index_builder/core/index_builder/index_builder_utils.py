@@ -17,6 +17,11 @@ from core.common.models import (
 # CAGRA graph degree and intermediate graph degree are both m * GRAPH_DEGREE_PER_M
 GRAPH_DEGREE_PER_M = 4
 
+# Segments up to this many documents probe every IVF-PQ list when building the CAGRA kNN
+# graph (see calculate_ivf_pq_n_probes). Exhaustive probing at this size adds well under
+# two seconds to the GPU build on an L4.
+EXHAUSTIVE_PROBE_MAX_DOCS = 50_000
+
 
 def get_omp_num_threads():
     """
@@ -42,6 +47,31 @@ def calculate_ivf_pq_n_lists(doc_count: int):
         int: Number of lists/clusters to use
     """
     return int(math.sqrt(doc_count))
+
+
+def calculate_ivf_pq_n_probes(
+    doc_count: int, n_lists: int, default_n_probes: int
+) -> int:
+    """
+    Number of IVF-PQ lists each vector probes while CAGRA builds its initial kNN graph.
+
+    Segments with at most EXHAUSTIVE_PROBE_MAX_DOCS documents probe every list, so each vector
+    sees all doc_count - 1 candidates no matter how unevenly the vectors fall into the lists.
+    Probing only a few lists can leave some vectors with fewer candidates than the graph
+    degree, and cuVS then rejects the graph ("too many invalid or duplicated neighbor
+    nodes"). Larger segments keep default_n_probes, so their build cost is unchanged.
+
+    Args:
+        doc_count (int): Total number of documents
+        n_lists (int): Number of IVF-PQ lists used for the build
+        default_n_probes (int): Number of lists probed for larger segments
+
+    Returns:
+        int: Number of lists to probe, between 1 and max(n_lists, default_n_probes)
+    """
+    if doc_count <= EXHAUSTIVE_PROBE_MAX_DOCS:
+        return max(n_lists, 1)
+    return default_n_probes
 
 
 def calculate_effective_m(m: int, doc_count: int, n_lists: int, n_probes: int) -> int:
