@@ -1,0 +1,184 @@
+From c63696f12f3b072b92fb22146c1158719cbebbd4 Mon Sep 17 00:00:00 2001
+From: Leo Wang <sdleo@amazon.com>
+Date: Thu, 3 Dec 2026 18:09:04 -0800
+Subject: [PATCH] Support FP16 and Int8 for multi-layer HNSW build during CAGRA
+ to HNSW conversion
+
+---
+ faiss/IndexHNSW.cpp        | 36 +++++++++++++++++++++-
+ faiss/IndexHNSW.h          |  3 ++
+ faiss/gpu/GpuIndexCagra.cu | 63 ++++++++++++++++++++++++--------------
+ 3 files changed, 78 insertions(+), 24 deletions(-)
+
+diff --git a/faiss/IndexHNSW.cpp b/faiss/IndexHNSW.cpp
+index 7a2b4fa6..1ece3ac9 100644
+--- a/faiss/IndexHNSW.cpp
++++ b/faiss/IndexHNSW.cpp
+@@ -155,6 +155,9 @@ void hnsw_add_vertices(
+ 
+                 std::unique_ptr<DistanceComputer> dis(
+                         storage_distance_computer(index_hnsw.storage));
++                // Per-thread buffer of the query vector reconstructed from
++                // storage, only used when x is nullptr
++                std::vector<float> recons(x ? 0 : d);
+                 bool do_display = verbose && omp_get_thread_num() == 0;
+                 size_t prev_display = 0;
+                 size_t counter = 0;
+@@ -165,13 +168,19 @@ void hnsw_add_vertices(
+ #pragma omp for schedule(static)
+                 for (int64_t i = i0; i < i1; i++) {
+                     storage_idx_t pt_id = order[i];
+-                    dis->set_query(x + (pt_id - n0) * d);
+ 
+                     // cannot break
+                     if (interrupt) {
+                         continue;
+                     }
+ 
++                    if (x) {
++                        dis->set_query(x + (pt_id - n0) * d);
++                    } else {
++                        index_hnsw.storage->reconstruct(pt_id, recons.data());
++                        dis->set_query(recons.data());
++                    }
++
+                     hnsw.add_with_locks(
+                             *dis,
+                             pt_level,
+@@ -1091,6 +1100,31 @@ void IndexHNSWCagra::add(idx_t n, const float* x) {
+     IndexHNSW::add(n, x);
+ }
+ 
++void IndexHNSWCagra::add_sa_codes(
++        idx_t n,
++        const uint8_t* codes,
++        const idx_t* xids) {
++    FAISS_THROW_IF_NOT_MSG(
++            !base_level_only,
++            "Cannot add vectors when base_level_only is set to True");
++    FAISS_THROW_IF_NOT_MSG(storage, "IndexHNSWCagra has no storage");
++    FAISS_THROW_IF_NOT(is_trained);
++
++    // Same as IndexHNSW::add, except this passes codes to the storage and
++    // reconstructs float32 queries from storage during insertion
++    size_t n0 = ntotal;
++    storage->add_sa_codes(n, codes, xids);
++    ntotal = storage->ntotal;
++
++    hnsw_add_vertices(
++            *this,
++            n0,
++            n,
++            nullptr,
++            verbose,
++            hnsw.levels.size() == static_cast<size_t>(ntotal));
++}
++
+ void IndexHNSWCagra::search(
+         idx_t n,
+         const float* x,
+diff --git a/faiss/IndexHNSW.h b/faiss/IndexHNSW.h
+index 8e3d7f29..07ec80c1 100644
+--- a/faiss/IndexHNSW.h
++++ b/faiss/IndexHNSW.h
+@@ -257,6 +257,9 @@ struct IndexHNSWCagra : IndexHNSW {
+ 
+     void add(idx_t n, const float* x) override;
+ 
++    void add_sa_codes(idx_t n, const uint8_t* codes, const idx_t* xids)
++            override;
++
+     /// entry point for search
+     void search(
+             idx_t n,
+diff --git a/faiss/gpu/GpuIndexCagra.cu b/faiss/gpu/GpuIndexCagra.cu
+index 2a2f61e4..1ae09323 100644
+--- a/faiss/gpu/GpuIndexCagra.cu
++++ b/faiss/gpu/GpuIndexCagra.cu
+@@ -522,8 +522,8 @@ void GpuIndexCagra::copyTo(
+         }
+ 
+         if (!index->base_level_only) {
+-            FAISS_THROW_MSG(
+-                    "Only base level copy is supported for FP16 types in GpuIndexCagra::copyTo");
++            // Storage for Float16 vectors is encoded in half
++            index->add_sa_codes(n_train, (uint8_t*)train_dataset, nullptr);
+         } else {
+             index->hnsw.prepare_level_tab(n_train, false);
+             index->storage->add_sa_codes(
+@@ -552,34 +552,51 @@ void GpuIndexCagra::copyTo(
+             train_dataset = const_cast<int8_t*>(dataset);
+         }
+ 
+-        if (!index->base_level_only) {
+-            FAISS_THROW_MSG(
+-                    "Only base level copy is supported for Int8 types in GpuIndexCagra::copyTo");
+-        } else {
+-            index->hnsw.prepare_level_tab(n_train, false);
+-            // Directly update train_dataset with encoding of
+-            // Quantizer8bitDirectSigned
++        // Directly update train_dataset with encoding of
++        // Quantizer8bitDirectSigned
++        for (int64_t i = 0; i < ((int64_t)n_train) * index->d; ++i) {
++            train_dataset[i] = static_cast<uint8_t>(
++                    static_cast<int>(train_dataset[i]) + 128);
++        }
++
++        // Undo the in_place update once the codes are stored
++        auto recover_train_dataset = [&]() {
+             for (int64_t i = 0; i < ((int64_t)n_train) * index->d; ++i) {
+-                train_dataset[i] = static_cast<uint8_t>(
+-                        static_cast<int>(train_dataset[i]) + 128);
++                train_dataset[i] = static_cast<int8_t>(
++                        static_cast<int>(train_dataset[i]) - 128);
+             }
+-
+-            index->storage->add_sa_codes(
+-                    n_train,
+-                    reinterpret_cast<uint8_t*>(train_dataset),
+-                    nullptr);
+-
+-            index->ntotal = n_train;
++        };
++
++        try {
++            if (!index->base_level_only) {
++                // Storage for Int8 vectors is encoded in unsigned byte, which
++                // equals signed int8 values plus 128
++                index->add_sa_codes(
++                        n_train,
++                        reinterpret_cast<uint8_t*>(train_dataset),
++                        nullptr);
++            } else {
++                index->hnsw.prepare_level_tab(n_train, false);
++                index->storage->add_sa_codes(
++                        n_train,
++                        reinterpret_cast<uint8_t*>(train_dataset),
++                        nullptr);
++
++                index->ntotal = n_train;
++            }
++        } catch (...) {
++            if (allocation) {
++                delete[] train_dataset;
++            } else {
++                recover_train_dataset();
++            }
++            throw;
+         }
+ 
+         if (allocation) {
+             delete[] train_dataset;
+         } else {
+-            // Recover after appending
+-            for (int64_t i = 0; i < ((int64_t)n_train) * index->d; ++i) {
+-                train_dataset[i] = static_cast<int8_t>(
+-                        static_cast<int>(train_dataset[i]) - 128);
+-            }
++            recover_train_dataset();
+         }
+     }
+ 
+-- 
+2.54.0 (Apple Git-157)
+
