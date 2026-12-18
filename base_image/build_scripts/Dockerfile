@@ -30,6 +30,9 @@ RUN cd /tmp/faiss && patch -p1 < /tmp/patches/0002-Do-not-auto-widen-intermediat
 # Modified so that CuvsCagra::train() builds from host memory when store_dataset is false,
 # instead of first copying the whole dataset to the GPU (which fails for datasets larger than GPU memory).
 RUN cd /tmp/faiss && patch -p1 < /tmp/patches/0003-faiss-1.14-cuvs-26.08.patch
+# Support half_float and byte vectors for HNSW upper levels build during the CAGRA to HNSW
+# conversion (base_level_only=false).
+RUN cd /tmp/faiss && patch -p1 < /tmp/patches/0004-Support-FP16-and-Int8-for-multi-layer-HNSW-build-dur.patch
 COPY ./base_image/build_scripts/build-faiss.sh /tmp/build-faiss.sh
 
 RUN chown -R appuser:appuser /tmp
