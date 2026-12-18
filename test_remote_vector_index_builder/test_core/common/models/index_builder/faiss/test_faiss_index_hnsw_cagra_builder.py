@@ -392,3 +392,86 @@ class TestFaissIndexHNSWCagraBuilder:
         assert "Failed to convert GPU index to CPU index: bad argument" in str(
             exc_info.value
         )
+
+    @pytest.mark.parametrize("base_level_only", [True, False])
+    def test_base_level_only_reaches_cpu_index(
+        self, mock_gpu_index, mock_index_id_map, base_level_only
+    ):
+        """
+        Float vectors: base_level_only is set on the CPU index before the plain copyTo;
+        false asks faiss for upper levels
+        """
+        from core.common.models.index_build_parameters import DataType
+
+        builder = FaissIndexHNSWCagraBuilder(
+            base_level_only=base_level_only, vector_dtype=DataType.FLOAT
+        )
+        calls = self._track_copyTo(mock_gpu_index)
+
+        result = self._convert(builder, mock_gpu_index, mock_index_id_map)
+
+        assert calls == [(result.cpu_index, False)]
+        assert isinstance(result.cpu_index, faiss.IndexHNSWCagra)
+        assert result.cpu_index.base_level_only is base_level_only
+
+    @pytest.mark.parametrize("base_level_only", [True, False])
+    def test_binary_base_level_only_reaches_cpu_index(self, base_level_only):
+        """Same for binary vectors, which convert to an IndexBinaryHNSWCagra"""
+        from core.common.models.index_build_parameters import DataType
+
+        builder = FaissIndexHNSWCagraBuilder(
+            base_level_only=base_level_only, vector_dtype=DataType.BINARY
+        )
+        mock_gpu_binary_index = faiss.GpuIndexBinaryCagra()
+        mock_binary_index_id_map = faiss.IndexBinaryIDMap()
+        calls = self._track_copyTo(mock_gpu_binary_index)
+
+        result = self._convert(builder, mock_gpu_binary_index, mock_binary_index_id_map)
+
+        assert calls == [(result.cpu_index, False)]
+        assert isinstance(result.cpu_index, faiss.IndexBinaryHNSWCagra)
+        assert result.cpu_index.base_level_only is base_level_only
+
+    @pytest.mark.parametrize(
+        "base_level_only,expected_skip_storage", [(True, True), (False, False)]
+    )
+    def test_skip_stored_vectors_copies_vectors_to_build_upper_levels(
+        self, mock_gpu_index, mock_index_id_map, base_level_only, expected_skip_storage
+    ):
+        """
+        Float vectors with skip_stored_vectors: with base-level-only=True, leaves the vectors out
+        of the CPU index; with base-level-only=False, stores them in copyTo for faiss to build
+        the upper levels (they are left out when the index is written)
+        """
+        builder = FaissIndexHNSWCagraBuilder(
+            skip_stored_vectors=True, base_level_only=base_level_only
+        )
+        calls = self._track_copyTo(mock_gpu_index)
+
+        result = self._convert(builder, mock_gpu_index, mock_index_id_map)
+
+        assert calls == [(result.cpu_index, expected_skip_storage)]
+        assert result.cpu_index.base_level_only is base_level_only
+
+    @pytest.mark.parametrize(
+        "base_level_only,expected_skip_storage", [(True, True), (False, False)]
+    )
+    def test_binary_skip_stored_vectors_copies_vectors_to_build_upper_levels(
+        self, base_level_only, expected_skip_storage
+    ):
+        """Same for binary vectors"""
+        from core.common.models.index_build_parameters import DataType
+
+        builder = FaissIndexHNSWCagraBuilder(
+            skip_stored_vectors=True,
+            base_level_only=base_level_only,
+            vector_dtype=DataType.BINARY,
+        )
+        mock_gpu_binary_index = faiss.GpuIndexBinaryCagra()
+        mock_binary_index_id_map = faiss.IndexBinaryIDMap()
+        calls = self._track_copyTo(mock_gpu_binary_index)
+
+        result = self._convert(builder, mock_gpu_binary_index, mock_binary_index_id_map)
+
+        assert calls == [(result.cpu_index, expected_skip_storage)]
+        assert result.cpu_index.base_level_only is base_level_only
